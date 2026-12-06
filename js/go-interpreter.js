@@ -114,10 +114,11 @@ class GoInterpreter {
                     }
                 }
                 const args = rawArgs.split(',').map(s => s.trim().replace(/^&/, '')).filter(Boolean);
+                const isLn = /fmt\.Scanln\s*\(/.test(line);
                 if (args.length === 1) {
-                    line = `${args[0]} = await __fmt.Scan("${args[0]}");`;
+                    line = `${args[0]} = await __fmt.Scan("${args[0]}", ${isLn});`;
                 } else {
-                    line = `[${args.join(', ')}] = await __fmt.ScanMultiple(${args.length}, ${JSON.stringify(args)});`;
+                    line = `[${args.join(', ')}] = await __fmt.ScanMultiple(${args.length}, ${JSON.stringify(args)}, ${isLn});`;
                 }
                 jsLines.push(line);
                 continue;
@@ -219,17 +220,18 @@ class GoInterpreter {
                 continue;
             }
 
-            // for condition { (while equivalent)
-            const forWhile = line.match(/^for\s+([^{;]+)\s*\{/);
-            if (forWhile) {
-                line = `while (${forWhile[1].trim()}) {`;
+            // for { (infinite loop) — must be checked BEFORE the while-style form,
+            // otherwise `for  {` (extra spaces) becomes `while () {`
+            if (/^for\s*\{/.test(line)) {
+                line = 'while (true) {';
                 jsLines.push(line);
                 continue;
             }
 
-            // for { (infinite loop)
-            if (/^for\s*\{/.test(line)) {
-                line = 'while (true) {';
+            // for condition { (while equivalent)
+            const forWhile = line.match(/^for\s+([^{;]*[^{;\s][^{;]*)\s*\{/);
+            if (forWhile) {
+                line = `while (${forWhile[1].trim()}) {`;
                 jsLines.push(line);
                 continue;
             }
@@ -305,6 +307,7 @@ class GoInterpreter {
     async run(goCode, inputQueue = []) {
         this.status = 'running';
         const outputs = [];
+        const pendingTokens = [];
 
         let jsExecutable;
         try {
@@ -425,17 +428,34 @@ class GoInterpreter {
                     this.terminal.write(formatted, 'output');
                 }
             },
-            Scan: async (varName = 'input') => {
-                let rawVal;
-                if (inputQueue && inputQueue.length > 0) {
-                    rawVal = inputQueue.shift();
-                } else if (this.terminal) {
-                    this.status = 'waiting_input';
-                    rawVal = await this.terminal.promptInput(`[input] ${varName}: `);
-                    this.status = 'running';
-                } else {
-                    return 0;
+            // Reads one whitespace-separated token. Like real Go, a single input line
+            // such as "5000 2" can fill several variables (fmt.Scan / fmt.Scanln(&a, &b)).
+            readToken: async (varName = 'input') => {
+                while (pendingTokens.length === 0) {
+                    let line;
+                    if (inputQueue && inputQueue.length > 0) {
+                        line = inputQueue.shift();
+                    } else if (this.terminal) {
+                        this.status = 'waiting_input';
+                        line = await this.terminal.promptInput(`[input] ${varName}: `);
+                        this.status = 'running';
+                    } else {
+                        return null;
+                    }
+                    const tokens = String(line == null ? '' : line).trim().split(/\s+/).filter(Boolean);
+                    if (tokens.length === 0) {
+                        // Empty line: give an empty value instead of blocking forever
+                        return '';
+                    }
+                    pendingTokens.push(...tokens);
                 }
+                return pendingTokens.shift();
+            },
+            Scan: async (varName = 'input', isLn = false) => {
+                const rawVal = await mockFmt.readToken(varName);
+                // Scanln consumes the rest of the line
+                if (isLn) pendingTokens.length = 0;
+                if (rawVal === null) return 0;
                 if (this.byteVars && this.byteVars.has(varName)) {
                     if (typeof rawVal === 'string' && rawVal.length > 0 && isNaN(Number(rawVal))) {
                         return rawVal.charCodeAt(0);
@@ -443,13 +463,14 @@ class GoInterpreter {
                 }
                 return this.parseInputVal(rawVal);
             },
-            ScanMultiple: async (count, names = []) => {
+            ScanMultiple: async (count, names = [], isLn = false) => {
                 const results = [];
                 for (let c = 0; c < count; c++) {
                     const name = names[c] || `input_${c + 1}`;
-                    const val = await mockFmt.Scan(name);
+                    const val = await mockFmt.Scan(name, false);
                     results.push(val);
                 }
+                if (isLn) pendingTokens.length = 0;
                 return results;
             }
         };
