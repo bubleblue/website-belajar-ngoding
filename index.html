@@ -12,7 +12,7 @@
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Canvas Confetti -->
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
-    <link rel="stylesheet" href="css/style.css?v=20261206-1">
+    <link rel="stylesheet" href="css/style.css?v=20261212-1">
 </head>
 <body class="ios-theme-light">
     <!-- Dynamic Island / Toast Notification -->
@@ -157,13 +157,19 @@
                                     <kbd class="kbd-badge" id="save-kbd-shortcut">⌘S</kbd>
                                 </button>
                                 <div class="header-divider"></div>
+                                <button class="icon-button-sm" id="btn-undo-code" title="Undo / Batalkan Ketikan (Ctrl+Z)" aria-label="Undo Ketikan" disabled>
+                                    <i data-lucide="undo-2"></i>
+                                </button>
+                                <button class="icon-button-sm" id="btn-redo-code" title="Redo / Ulangi Ketikan (Ctrl+Y)" aria-label="Redo Ketikan" disabled>
+                                    <i data-lucide="redo-2"></i>
+                                </button>
                                 <button class="icon-button-sm" id="btn-select-all" title="Pilih Semua Kode (Ctrl+A)" aria-label="Pilih Semua Kode">
                                     <i data-lucide="check-square"></i>
                                 </button>
                                 <button class="icon-button-sm" id="btn-toggle-layout" title="Beralih Tata Letak: Berdampingan atau Tumpuk ke Bawah" aria-label="Ubah Tata Letak">
                                     <i data-lucide="columns-2" id="layout-toggle-icon"></i>
                                 </button>
-                                <button class="icon-button-sm" id="btn-reset-code" title="Reset Kode" aria-label="Reset Kode">
+                                <button class="icon-button-sm" id="btn-reset-code" title="Reset / Kosongkan Kode" aria-label="Reset Kode">
                                     <i data-lucide="rotate-ccw"></i>
                                 </button>
                                 <button class="icon-button-sm" id="btn-copy-code" title="Salin Kode" aria-label="Salin Kode">
@@ -823,14 +829,14 @@ endprogram</code></pre>
     <!-- Firebase SDK (Compat v10 for direct browser use) -->
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-    <script src="js/firebase-config.js?v=20261206-1"></script>
-    <script src="js/cloud-db.js?v=20261206-1"></script>
-    <script src="js/audio.js?v=20261206-1"></script>
-    <script src="js/interpreter.js?v=20261206-1"></script>
-    <script src="js/go-interpreter.js?v=20261206-1"></script>
-    <script src="js/terminal.js?v=20261206-1"></script>
-    <script src="js/challenges.js?v=20261206-1"></script>
-    <script src="js/ai-assistant.js?v=20261206-1"></script>
-    <script src="js/app.js?v=20261206-1"></script>
+    <script src="js/firebase-config.js?v=20261212-1"></script>
+    <script src="js/cloud-db.js?v=20261212-1"></script>
+    <script src="js/audio.js?v=20261212-1"></script>
+    <script src="js/interpreter.js?v=20261212-1"></script>
+    <script src="js/go-interpreter.js?v=20261212-1"></script>
+    <script src="js/terminal.js?v=20261212-1"></script>
+    <script src="js/challenges.js?v=20261212-1"></script>
+    <script src="js/ai-assistant.js?v=20261212-1"></script>
+    <script src="js/app.js?v=20261212-1"></script>
 </body>
 </html>

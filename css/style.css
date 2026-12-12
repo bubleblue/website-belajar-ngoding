@@ -417,6 +417,16 @@ html, body {
     background: var(--ios-gray-light);
 }
 
+.icon-button-sm:active:not(:disabled) {
+    transform: scale(0.92);
+}
+
+.icon-button-sm:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
 .mobile-menu-toggle {
     display: none;
 }
@@ -1403,6 +1413,7 @@ html, body {
     background: var(--card-bg);
     border-bottom: 1px solid var(--card-border);
     gap: 12px;
+    flex-wrap: wrap;
 }
 
 .file-tab {
@@ -1584,6 +1595,7 @@ html, body {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
 }
 
 .header-divider {

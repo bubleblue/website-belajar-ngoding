@@ -225,6 +225,8 @@ func main() {
         lineIndicator: document.getElementById('active-line-indicator'),
         btnSaveProgram: document.getElementById('btn-save-program'),
         saveKbdShortcut: document.getElementById('save-kbd-shortcut'),
+        btnUndoCode: document.getElementById('btn-undo-code'),
+        btnRedoCode: document.getElementById('btn-redo-code'),
         btnSelectAll: document.getElementById('btn-select-all'),
         btnToggleLayout: document.getElementById('btn-toggle-layout'),
         layoutToggleIcon: document.getElementById('layout-toggle-icon'),
@@ -384,7 +386,7 @@ func main() {
     // =========================================================================
     // Language Switcher & Transpiler (Pseudocode <-> Golang)
     // =========================================================================
-    function setLanguage(lang, convertCode = false) {
+    function setLanguage(lang, convertCode = false, preserveEditorFocus = false) {
         state.currentLanguage = lang;
 
         if (lang === 'golang') {
@@ -418,17 +420,18 @@ func main() {
             if (convertCode) {
                 const current = elements.editor.value;
                 if (current.includes('program') || current.includes('kamus') || current.includes('algoritma')) {
-                    elements.editor.value = CodeTranspiler.pseudocodeToGo(current);
-                    updateLineNumbers();
+                    applyEditorChange(CodeTranspiler.pseudocodeToGo(current), 0, 0, lang);
                 }
             }
 
             state.currentFileTitle = state.currentFileTitle.replace(/\.pseudo$/, '.go');
             updateFileLabel();
 
-            setTimeout(() => {
-                if (elements.termCommandInput) elements.termCommandInput.focus();
-            }, 350);
+            if (!preserveEditorFocus) {
+                setTimeout(() => {
+                    if (elements.termCommandInput) elements.termCommandInput.focus();
+                }, 350);
+            }
         } else {
             elements.btnLangPseudo.classList.add('active');
             elements.btnLangGo.classList.remove('active');
@@ -460,8 +463,7 @@ func main() {
             if (convertCode) {
                 const current = elements.editor.value;
                 if (current.includes('package main') || current.includes('fmt.')) {
-                    elements.editor.value = CodeTranspiler.goToPseudocode(current);
-                    updateLineNumbers();
+                    applyEditorChange(CodeTranspiler.goToPseudocode(current), 0, 0, lang);
                 }
             }
 
@@ -489,21 +491,20 @@ func main() {
     if (elements.btnTranspileCode) {
         elements.btnTranspileCode.addEventListener('click', () => {
             if (window.soundManager) window.soundManager.playTap();
+            syncCursorToCurrentHistory();
             const curCode = elements.editor.value;
 
             if (state.currentLanguage === 'pseudocode') {
                 const goCode = CodeTranspiler.pseudocodeToGo(curCode);
-                elements.editor.value = goCode;
-                updateLineNumbers();
-                setLanguage('golang');
+                setLanguage('golang', false, true);
+                applyEditorChange(goCode, 0, 0, 'golang');
                 webTerminal.print('╭─────────────────────────────────────────────────────────────╮', 'cyan');
                 webTerminal.print('│  🔄 [Transpiler] Pseudocode berhasil dikonversi ke Golang!   │', 'cyan');
                 webTerminal.print('╰─────────────────────────────────────────────────────────────╯', 'cyan');
             } else {
                 const pseudoCode = CodeTranspiler.goToPseudocode(curCode);
-                elements.editor.value = pseudoCode;
-                updateLineNumbers();
-                setLanguage('pseudocode');
+                setLanguage('pseudocode', false, true);
+                applyEditorChange(pseudoCode, 0, 0, 'pseudocode');
             }
         });
     }
@@ -711,6 +712,7 @@ func main() {
 
         updateFileLabel();
         updateLineNumbers();
+        resetEditorHistory();
         resetVarTable();
         stopStepExecution();
 
@@ -987,6 +989,7 @@ algoritma
 endprogram`;
                 }
                 updateLineNumbers();
+                resetEditorHistory();
             }
             return;
         }
@@ -1145,6 +1148,7 @@ endprogram`;
         updateFileLabel();
         updateLineNumbers();
         setLanguage(isGo ? 'golang' : 'pseudocode');
+        resetEditorHistory();
         switchTab('editor');
     }
 
@@ -1174,6 +1178,7 @@ endprogram`;
         }
         updateFileLabel();
         updateLineNumbers();
+        resetEditorHistory();
         switchTab('editor');
         elements.editor.focus();
     }
@@ -1247,10 +1252,16 @@ endprogram`;
         golang: ['main_calc', 'loop_bilangan', 'hitung_luas', 'slice_demo', 'deret_fibonacci', 'greeting_go']
     };
 
-    // Platform-aware shortcut badge (⌘S on macOS/iOS, Ctrl+S on Windows/Linux)
+    // Platform-aware shortcut badges (⌘ on macOS/iOS, Ctrl on Windows/Linux)
+    const isApplePlatform = /(Mac|iPhone|iPod|iPad)/i.test(navigator.platform || navigator.userAgent || '');
     if (elements.saveKbdShortcut) {
-        const isApple = /(Mac|iPhone|iPod|iPad)/i.test(navigator.platform || navigator.userAgent);
-        elements.saveKbdShortcut.textContent = isApple ? '⌘S' : 'Ctrl+S';
+        elements.saveKbdShortcut.textContent = isApplePlatform ? '⌘S' : 'Ctrl+S';
+    }
+    if (elements.btnUndoCode) {
+        elements.btnUndoCode.setAttribute('title', isApplePlatform ? 'Undo / Batalkan Ketikan (⌘Z)' : 'Undo / Batalkan Ketikan (Ctrl+Z)');
+    }
+    if (elements.btnRedoCode) {
+        elements.btnRedoCode.setAttribute('title', isApplePlatform ? 'Redo / Ulangi Ketikan (⌘⇧Z)' : 'Redo / Ulangi Ketikan (Ctrl+Y)');
     }
 
     function openSaveModal() {
@@ -1373,8 +1384,7 @@ endprogram`;
 
         if (code.includes('program #####')) {
             code = code.replace('program #####', `program ${name}`);
-            elements.editor.value = code;
-            updateLineNumbers();
+            applyEditorChange(code, elements.editor.selectionStart, elements.editor.selectionEnd);
         }
 
         const existingIdx = savedPrograms.findIndex(p => p.name.toLowerCase() === name.toLowerCase());
@@ -1430,11 +1440,46 @@ endprogram`;
         });
     }
 
-    // Shortcut: Cmd+S / Ctrl+S to save
+    // Shortcut: Cmd+S / Ctrl+S to save & fallback Undo/Redo when editor isn't focused
     window.addEventListener('keydown', (e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        if (e.defaultPrevented || e.isComposing) return;
+
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
             e.preventDefault();
             saveCurrentProgram();
+            return;
+        }
+
+        const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+        if (!mod || state.activeTab !== 'editor') return;
+
+        const keyLower = e.key.toLowerCase();
+        const isUndoKey = !e.shiftKey && keyLower === 'z';
+        const isRedoKey = (e.shiftKey && keyLower === 'z') || (!e.shiftKey && keyLower === 'y');
+        if (!isUndoKey && !isRedoKey) return;
+
+        const hasOpenModal = [
+            elements.aiModalOverlay,
+            elements.saveModalOverlay,
+            elements.authOverlay,
+            elements.cheatsheetOverlay,
+            elements.inputModalOverlay
+        ].some(overlay => overlay && overlay.classList && overlay.classList.contains('active'));
+        if (hasOpenModal) return;
+
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl !== elements.editor) {
+            const tag = (activeEl.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || activeEl.isContentEditable) {
+                return;
+            }
+        }
+
+        e.preventDefault();
+        if (isUndoKey) {
+            undoEditor();
+        } else {
+            redoEditor();
         }
     });
 
@@ -1710,14 +1755,253 @@ endprogram`;
         const after = val.substring(end);
         const insertText = item.insert;
 
-        editor.value = before + insertText + after;
         const offset = item.cursorOffset || 0;
         const newPos = start + insertText.length + offset;
-        editor.selectionStart = editor.selectionEnd = newPos;
+        applyEditorChange(before + insertText + after, newPos, newPos);
         editor.focus();
 
-        updateLineNumbers();
         hideAutocomplete();
+    }
+
+    // =========================================================================
+    // Editor Undo / Redo History Engine
+    // =========================================================================
+    const MAX_EDITOR_HISTORY = 200;
+    let editorHistory = [];
+    let editorHistoryIndex = -1;
+    let isApplyingHistory = false;
+    let isComposingText = false;
+
+    function updateUndoRedoButtons() {
+        if (elements.btnUndoCode) {
+            elements.btnUndoCode.disabled = editorHistoryIndex <= 0;
+        }
+        if (elements.btnRedoCode) {
+            elements.btnRedoCode.disabled = editorHistoryIndex < 0 || editorHistoryIndex >= editorHistory.length - 1;
+        }
+    }
+
+    function resetEditorHistory() {
+        const val = elements.editor ? elements.editor.value : '';
+        const selStart = elements.editor ? (elements.editor.selectionStart || 0) : 0;
+        const selEnd = elements.editor ? (elements.editor.selectionEnd || 0) : 0;
+        editorHistory = [{
+            value: val,
+            afterStart: selStart,
+            afterEnd: selEnd,
+            beforeNextStart: selStart,
+            beforeNextEnd: selEnd,
+            lang: state.currentLanguage,
+            timestamp: Date.now(),
+            kind: 'init',
+            subkind: 'init'
+        }];
+        editorHistoryIndex = 0;
+        updateUndoRedoButtons();
+    }
+
+    function syncCursorToCurrentHistory() {
+        if (isApplyingHistory || !elements.editor || editorHistoryIndex < 0) return;
+        const cur = editorHistory[editorHistoryIndex];
+        if (cur && cur.value === elements.editor.value) {
+            cur.beforeNextStart = elements.editor.selectionStart;
+            cur.beforeNextEnd = elements.editor.selectionEnd;
+        }
+    }
+
+    function recordTypingInput() {
+        if (isApplyingHistory || isComposingText || !elements.editor) return;
+        if (editorHistoryIndex < 0) {
+            resetEditorHistory();
+            return;
+        }
+
+        const newVal = elements.editor.value;
+        const selStart = elements.editor.selectionStart;
+        const selEnd = elements.editor.selectionEnd;
+        const cur = editorHistory[editorHistoryIndex];
+        if (cur && cur.value === newVal) return;
+
+        if (editorHistoryIndex < editorHistory.length - 1) {
+            editorHistory.splice(editorHistoryIndex + 1);
+        }
+
+        const now = Date.now();
+        const dt = cur ? (now - cur.timestamp) : Infinity;
+        const deltaLen = cur ? (newVal.length - cur.value.length) : 0;
+
+        let subkind = 'bulk';
+        if (deltaLen === 1) {
+            const ch = newVal[selStart - 1];
+            subkind = ch === '\n' ? 'newline' : 'insert';
+        } else if (deltaLen === -1) {
+            subkind = 'delete';
+        }
+
+        let shouldMerge = Boolean(
+            cur &&
+            cur.kind === 'type' &&
+            cur.lang === state.currentLanguage &&
+            cur.subkind === subkind &&
+            dt < 600 &&
+            (subkind === 'insert' || subkind === 'delete')
+        );
+
+        if (shouldMerge) {
+            if (subkind === 'insert') {
+                if (selStart !== cur.afterStart + 1) {
+                    shouldMerge = false;
+                } else if (selStart >= 2) {
+                    const prevCh = newVal[selStart - 2];
+                    const newCh = newVal[selStart - 1];
+                    if (/\s/.test(prevCh) && !/\s/.test(newCh)) {
+                        shouldMerge = false;
+                    }
+                }
+            } else if (subkind === 'delete') {
+                if (selStart !== cur.afterStart - 1 && selStart !== cur.afterStart) {
+                    shouldMerge = false;
+                }
+            }
+        }
+
+        if (shouldMerge) {
+            cur.value = newVal;
+            cur.afterStart = selStart;
+            cur.afterEnd = selEnd;
+            cur.beforeNextStart = selStart;
+            cur.beforeNextEnd = selEnd;
+            cur.timestamp = now;
+        } else {
+            editorHistory.push({
+                value: newVal,
+                afterStart: selStart,
+                afterEnd: selEnd,
+                beforeNextStart: selStart,
+                beforeNextEnd: selEnd,
+                lang: state.currentLanguage,
+                timestamp: now,
+                kind: 'type',
+                subkind
+            });
+            if (editorHistory.length > MAX_EDITOR_HISTORY) {
+                editorHistory.shift();
+            }
+            editorHistoryIndex = editorHistory.length - 1;
+        }
+
+        updateUndoRedoButtons();
+    }
+
+    function applyEditorChange(newValue, newSelStart = null, newSelEnd = null, newLang = state.currentLanguage) {
+        if (!elements.editor) return;
+        if (editorHistoryIndex < 0) resetEditorHistory();
+
+        const cur = editorHistory[editorHistoryIndex];
+        if (cur && cur.value === elements.editor.value) {
+            cur.beforeNextStart = elements.editor.selectionStart;
+            cur.beforeNextEnd = elements.editor.selectionEnd;
+        } else if (cur && cur.value !== elements.editor.value) {
+            recordTypingInput();
+        }
+
+        const sStart = newSelStart !== null ? newSelStart : newValue.length;
+        const sEnd = newSelEnd !== null ? newSelEnd : sStart;
+
+        const latest = editorHistory[editorHistoryIndex];
+        if (latest && latest.value === newValue && latest.lang === newLang) {
+            elements.editor.setSelectionRange(sStart, sEnd);
+            updateLineNumbers();
+            return;
+        }
+
+        isApplyingHistory = true;
+        elements.editor.value = newValue;
+        elements.editor.setSelectionRange(sStart, sEnd);
+        isApplyingHistory = false;
+
+        if (editorHistoryIndex < editorHistory.length - 1) {
+            editorHistory.splice(editorHistoryIndex + 1);
+        }
+
+        editorHistory.push({
+            value: newValue,
+            afterStart: sStart,
+            afterEnd: sEnd,
+            beforeNextStart: sStart,
+            beforeNextEnd: sEnd,
+            lang: newLang,
+            timestamp: Date.now(),
+            kind: 'action',
+            subkind: 'programmatic'
+        });
+        if (editorHistory.length > MAX_EDITOR_HISTORY) {
+            editorHistory.shift();
+        }
+        editorHistoryIndex = editorHistory.length - 1;
+
+        updateLineNumbers();
+        syncEditorScroll();
+        updateUndoRedoButtons();
+    }
+
+    function restoreHistorySnapshot(snap, direction) {
+        if (!elements.editor || !snap) return;
+        isApplyingHistory = true;
+
+        if (snap.lang && snap.lang !== state.currentLanguage) {
+            setLanguage(snap.lang, false, true);
+        }
+
+        const prevScrollTop = elements.editor.scrollTop;
+        const prevScrollLeft = elements.editor.scrollLeft;
+
+        elements.editor.value = snap.value;
+
+        let cStart = direction === 'undo'
+            ? (snap.beforeNextStart !== undefined ? snap.beforeNextStart : (snap.afterStart || 0))
+            : (snap.afterStart || 0);
+        let cEnd = direction === 'undo'
+            ? (snap.beforeNextEnd !== undefined ? snap.beforeNextEnd : (snap.afterEnd !== undefined ? snap.afterEnd : cStart))
+            : (snap.afterEnd !== undefined ? snap.afterEnd : cStart);
+
+        cStart = Math.max(0, Math.min(cStart, snap.value.length));
+        cEnd = Math.max(0, Math.min(cEnd, snap.value.length));
+
+        elements.editor.focus();
+        elements.editor.setSelectionRange(cStart, cEnd);
+
+        elements.editor.scrollTop = prevScrollTop;
+        elements.editor.scrollLeft = prevScrollLeft;
+
+        const lineIdx = snap.value.substring(0, cStart).split('\n').length - 1;
+        const cursorY = 16 + lineIdx * 22;
+        if (cursorY < elements.editor.scrollTop) {
+            elements.editor.scrollTop = Math.max(0, cursorY - 22);
+        } else if (elements.editor.clientHeight > 0 && cursorY + 44 > elements.editor.scrollTop + elements.editor.clientHeight) {
+            elements.editor.scrollTop = cursorY - elements.editor.clientHeight + 44;
+        }
+
+        isApplyingHistory = false;
+        hideAutocomplete();
+        updateLineNumbers();
+        syncEditorScroll();
+        updateUndoRedoButtons();
+    }
+
+    function undoEditor() {
+        if (editorHistoryIndex <= 0) return false;
+        syncCursorToCurrentHistory();
+        editorHistoryIndex--;
+        restoreHistorySnapshot(editorHistory[editorHistoryIndex], 'undo');
+        return true;
+    }
+
+    function redoEditor() {
+        if (editorHistoryIndex < 0 || editorHistoryIndex >= editorHistory.length - 1) return false;
+        editorHistoryIndex++;
+        restoreHistorySnapshot(editorHistory[editorHistoryIndex], 'redo');
+        return true;
     }
 
     // =========================================================================
@@ -1741,7 +2025,31 @@ endprogram`;
         renderCodeHighlight();
     }
 
+    elements.editor.addEventListener('compositionstart', () => {
+        isComposingText = true;
+    });
+
+    elements.editor.addEventListener('compositionend', () => {
+        isComposingText = false;
+        recordTypingInput();
+    });
+
+    elements.editor.addEventListener('beforeinput', (e) => {
+        if (e.inputType === 'historyUndo') {
+            e.preventDefault();
+            undoEditor();
+        } else if (e.inputType === 'historyRedo') {
+            e.preventDefault();
+            redoEditor();
+        }
+    });
+
+    elements.editor.addEventListener('keyup', syncCursorToCurrentHistory);
+    elements.editor.addEventListener('mouseup', syncCursorToCurrentHistory);
+    elements.editor.addEventListener('select', syncCursorToCurrentHistory);
+
     elements.editor.addEventListener('input', () => {
+        recordTypingInput();
         updateLineNumbers();
         syncEditorScroll();
         triggerAutocomplete();
@@ -1760,8 +2068,25 @@ endprogram`;
 
     elements.editor.addEventListener('scroll', syncEditorScroll);
 
-    // Tab key handling, Autocomplete keys, & Ctrl+A Select All
+    // Tab key handling, Autocomplete keys, Undo/Redo, & Ctrl+A Select All
     elements.editor.addEventListener('keydown', (e) => {
+        if (e.isComposing) return;
+
+        const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+        if (mod) {
+            const k = e.key.toLowerCase();
+            if (!e.shiftKey && k === 'z') {
+                e.preventDefault();
+                undoEditor();
+                return;
+            }
+            if ((e.shiftKey && k === 'z') || (!e.shiftKey && k === 'y')) {
+                e.preventDefault();
+                redoEditor();
+                return;
+            }
+        }
+
         if (autocompleteActive) {
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -1789,15 +2114,47 @@ endprogram`;
             const start = elements.editor.selectionStart;
             const end = elements.editor.selectionEnd;
             const val = elements.editor.value;
-            elements.editor.value = val.substring(0, start) + '    ' + val.substring(end);
-            elements.editor.selectionStart = elements.editor.selectionEnd = start + 4;
-            updateLineNumbers();
+            if (e.shiftKey) {
+                const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+                const lineEndIdx = val.indexOf('\n', start);
+                const lineEnd = lineEndIdx === -1 ? val.length : lineEndIdx;
+                const lineText = val.substring(lineStart, lineEnd);
+                let removed = 0;
+                if (lineText.startsWith('    ')) removed = 4;
+                else if (lineText.startsWith('\t')) removed = 1;
+                else {
+                    const m = lineText.match(/^( +)/);
+                    if (m) removed = Math.min(4, m[1].length);
+                }
+                if (removed > 0) {
+                    const newVal = val.substring(0, lineStart) + lineText.substring(removed) + val.substring(lineEnd);
+                    const newStart = Math.max(lineStart, start - removed);
+                    const newEnd = Math.max(lineStart, end - removed);
+                    applyEditorChange(newVal, newStart, newEnd);
+                }
+            } else {
+                applyEditorChange(val.substring(0, start) + '    ' + val.substring(end), start + 4, start + 4);
+            }
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
             e.preventDefault();
             elements.editor.focus();
             elements.editor.setSelectionRange(0, elements.editor.value.length);
         }
     });
+
+    if (elements.btnUndoCode) {
+        elements.btnUndoCode.addEventListener('click', () => {
+            if (window.soundManager) window.soundManager.playTap();
+            undoEditor();
+        });
+    }
+
+    if (elements.btnRedoCode) {
+        elements.btnRedoCode.addEventListener('click', () => {
+            if (window.soundManager) window.soundManager.playTap();
+            redoEditor();
+        });
+    }
 
     document.addEventListener('click', (e) => {
         if (autocompleteActive && elements.autocomplete && !elements.autocomplete.contains(e.target) && e.target !== elements.editor) {
@@ -1823,27 +2180,24 @@ endprogram`;
             const end = elements.editor.selectionEnd;
             const val = elements.editor.value;
 
-            elements.editor.value = val.substring(0, start) + insertText + val.substring(end);
-            elements.editor.focus();
             const newCursor = start + insertText.length;
-            elements.editor.selectionStart = elements.editor.selectionEnd = newCursor;
-            updateLineNumbers();
+            applyEditorChange(val.substring(0, start) + insertText + val.substring(end), newCursor, newCursor);
+            elements.editor.focus();
         });
     });
 
     // Reset Code Button
     elements.btnResetCode.addEventListener('click', () => {
         if (window.soundManager) window.soundManager.playTap();
+        let nextVal = '';
         if (state.activeTab === 'challenges') {
             const ch = CHALLENGES[state.currentChallengeIndex];
-            elements.editor.value = state.currentLanguage === 'golang' 
-                ? CodeTranspiler.pseudocodeToGo(ch.starterCode) 
+            nextVal = state.currentLanguage === 'golang'
+                ? CodeTranspiler.pseudocodeToGo(ch.starterCode)
                 : ch.starterCode;
-            updateLineNumbers();
-        } else {
-            elements.editor.value = '';
-            updateLineNumbers();
         }
+        applyEditorChange(nextVal, 0, 0);
+        elements.editor.focus();
     });
 
     // Safe Clipboard Copy Helper
@@ -1898,10 +2252,10 @@ endprogram`;
             if (window.soundManager) window.soundManager.playTap();
             const ch = CHALLENGES && CHALLENGES[state.currentChallengeIndex];
             if (ch && confirm('Tampilkan kode solusi untuk tantangan ini? Kodemu saat ini akan diganti.')) {
-                elements.editor.value = state.currentLanguage === 'golang'
+                const solCode = state.currentLanguage === 'golang'
                     ? CodeTranspiler.pseudocodeToGo(ch.solution)
                     : ch.solution;
-                updateLineNumbers();
+                applyEditorChange(solCode, 0, 0);
             }
         });
     }
@@ -3211,9 +3565,7 @@ endprogram`;
         elements.btnApplyAiSolution.addEventListener('click', () => {
             if (!currentAiCorrectedCode) return;
             if (elements.editor) {
-                elements.editor.value = currentAiCorrectedCode;
-                updateLineNumbers();
-                highlightCode();
+                applyEditorChange(currentAiCorrectedCode, 0, 0);
             }
             closeAiModal();
             showNotification('Solusi Diterapkan', 'Kode yang benar telah dimasukkan ke editor.', 'success', 'check-circle-2');
@@ -3290,8 +3642,8 @@ algoritma
     output("Halo ", nama, ", angka: ", angka)
 endprogram`;
         updateLineNumbers();
-        highlightCode();
     }
+    resetEditorHistory();
     state.currentFileTitle = 'program.pseudo';
     updateFileLabel();
 
